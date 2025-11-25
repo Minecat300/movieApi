@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Purfect Movie Manager — Dark Mode</title>
+    <style>
+        body {
+            background-color: #121212;
+            color: #e0e0e0;
+            font-family: Arial, sans-serif;
+            padding: 20px;
+        }
+        h1, h3 {
+            color: #ffffff;
+        }
+        .card {
+            background-color: #1e1e1e;
+            padding: 20px;
+            border-radius: 12px;
+            margin-bottom: 20px;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.5);
+            border: 1px solid #333;
+        }
+        input {
+            width: 100%;
+            padding: 12px;
+            border-radius: 8px;
+            border: 1px solid #555;
+            background-color: #2c2c2c;
+            color: #e0e0e0;
+            margin-bottom: 10px;
+        }
+        button {
+            padding: 10px 16px;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            margin-right: 6px;
+        }
+        .btn-main {
+            background: #4caf50;
+            color: white;
+        }
+        .btn-del {
+            background: #e53935;
+            color: white;
+        }
+        .item {
+            padding: 15px;
+            border-bottom: 1px solid #333;
+        }
+        .movie-block {
+            display: grid;
+            grid-template-columns: 1fr auto;
+            gap: 16px;
+            align-items: start;
+        }
+        .meta-text {
+            font-size: 0.9rem;
+            color: #bbb;
+        }
+        video {
+            width: 100%;
+            border-radius: 8px;
+            margin-top: 10px;
+        }
+    </style>
+</head>
+<body>
+    <h1>Purfect Movie Manager</h1>
+
+    <div id="status" class="status"></div>
+
+    <div class="card">
+        <input id="apiInput" placeholder="Enter API IP:Port" value="localhost:3868" />
+        <button id="refreshBtn">Refresh API</button>
+
+        <input id="newTitle" placeholder="Movie Title" />
+        <input id="newUrl" placeholder="Movie URL (direct video link)" />
+        <input id="newDesc" placeholder="Description" />
+        <input id="newRelease" placeholder="Release Date" />
+        <input id="newRuntime" placeholder="Runtime (minutes)" />
+
+        <button class="btn-main" id="addBtn">Add Movie</button>
+    </div>
+
+    <div id="editCard" class="card" style="display:none;">
+        <div class="meta">Editing Movie</div>
+        <input id="editTitle" placeholder="Movie Title" />
+        <input id="editUrl" placeholder="Movie URL" />
+        <input id="editDesc" placeholder="Description" />
+        <input id="editRelease" placeholder="Release Date" />
+        <input id="editRuntime" placeholder="Runtime" />
+        <button class="btn-main" id="saveBtn">Save</button>
+        <button id="cancelEdit">Cancel</button>
+    </div>
+
+    <div class="card">
+        <h3>Stored Movies</h3>
+        <div id="list"></div>
+        <div id="listEmpty" class="small" style="display:none;">No movies found.</div>
+    </div>
+
+<script>
+    let selectedId = null;
+    const statusEl = document.getElementById('status');
+    const listEl = document.getElementById('list');
+    const listEmpty = document.getElementById('listEmpty');
+    const editCard = document.getElementById('editCard');
+
+    function getApiBase() {
+        const val = document.getElementById('apiInput').value.trim();
+        return val.startsWith('http') ? val : `http://${val}`;
+    }
+
+    function setStatus(msg, isError = true) {
+        statusEl.textContent = msg || '';
+        statusEl.style.color = isError ? '#ff5555' : '#2a7';
+    }
+
+    function clearStatus() { setStatus('', false); }
+
+    async function safeJson(res) {
+        const contentType = res.headers.get('content-type') || '';
+        if (contentType.includes('application/json')) return await res.json();
+        const text = await res.text();
+        throw new Error('API returned non-JSON: ' + text);
+    }
+
+    function renderList(movies) {
+        listEl.innerHTML = '';
+        if (!movies || movies.length === 0) {
+            listEmpty.style.display = 'block';
+            return;
+        }
+        listEmpty.style.display = 'none';
+
+        movies.forEach(movie => {
+            const id = movie.id || movie._id || movie.uuid || '';
+
+            const item = document.createElement('div');
+            item.className = 'item';
+
+            const block = document.createElement('div');
+            block.className = 'movie-block';
+
+            const info = document.createElement('div');
+
+            const title = document.createElement('div');
+            title.textContent = movie.title;
+            title.style.fontSize = '1.2rem';
+            info.appendChild(title);
+
+            const desc = document.createElement('div');
+            desc.className = 'meta-text';
+            desc.textContent = movie.description || '';
+            info.appendChild(desc);
+
+            const release = document.createElement('div');
+            release.className = 'meta-text';
+            release.textContent = `Release: ${movie.releaseDate || 'Unknown'}`;
+            info.appendChild(release);
+
+            const runtime = document.createElement('div');
+            runtime.className = 'meta-text';
+            runtime.textContent = `Runtime: ${movie.runTime || 'Unknown'}`;
+            info.appendChild(runtime);
+
+            const video = document.createElement('video');
+            video.controls = true;
+            const source = document.createElement('source');
+            source.src = movie.url;
+            source.type = 'video/mp4';
+            video.appendChild(source);
+            info.appendChild(video);
+
+            const controls = document.createElement('div');
+
+            const editBtn = document.createElement('button');
+            editBtn.textContent = 'Edit';
+            editBtn.onclick = () => showEdit(id, movie);
+
+            const delBtn = document.createElement('button');
+            delBtn.textContent = 'Delete';
+            delBtn.className = 'btn-del';
+            delBtn.onclick = () => deleteMovie(id);
+
+            controls.appendChild(editBtn);
+            controls.appendChild(delBtn);
+
+            block.appendChild(info);
+            block.appendChild(controls);
+            item.appendChild(block);
+            listEl.appendChild(item);
+        });
+    }
+
+    async function fetchMovies() {
+        setStatus('Loading movies...', false);
+        try {
+            const res = await fetch(getApiBase() + '/api/v1/movies');
+            if (!res.ok) throw new Error('Fetch failed: ' + res.status);
+            const data = await safeJson(res);
+            const items = Array.isArray(data.data) ? data.data : data;
+            renderList(items);
+            clearStatus();
+        } catch (err) {
+            setStatus('Error loading movies — ' + err);
+        }
+    }
+
+    async function createMovie() {
+        clearStatus();
+        const title = document.getElementById('newTitle').value;
+        const url = document.getElementById('newUrl').value;
+        const description = document.getElementById('newDesc').value;
+        const releasedate = document.getElementById('newRelease').value;
+        const runtime = document.getElementById('newRuntime').value;
+
+        try {
+            const res = await fetch(getApiBase() + '/api/v1/movies', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ title, url, description, releasedate, runtime })
+            });
+            if (!res.ok) throw new Error('Create failed: ' + res.status);
+
+            document.getElementById('newTitle').value = '';
+            document.getElementById('newUrl').value = '';
+            document.getElementById('newDesc').value = '';
+            document.getElementById('newRelease').value = '';
+            document.getElementById('newRuntime').value = '';
+
+            await fetchMovies();
+            setStatus('Movie added', false);
+        } catch (err) {
+            setStatus('Create error — ' + err);
+        }
+    }
+
+    function showEdit(id, movie) {
+        selectedId = id;
+        editCard.style.display = 'block';
+        document.getElementById('editTitle').value = movie.title;
+        document.getElementById('editUrl').value = movie.url;
+        document.getElementById('editDesc').value = movie.description || '';
+        document.getElementById('editRelease').value = movie.releaseDate || '';
+        document.getElementById('editRuntime').value = movie.runTime || '';
+    }
+
+    async function updateMovie() {
+        clearStatus();
+        if (!selectedId) return setStatus('No movie selected');
+
+        const title = document.getElementById('editTitle').value;
+        const url = document.getElementById('editUrl').value;
+       
+        const description = document.getElementById('editDesc').value;
+        const releasedate = document.getElementById('editRelease').value;
+        const runtime = document.getElementById('editRuntime').value;
+
+        try {
+            const res = await fetch(`${getApiBase()}/api/v1/movies/${selectedId}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ title, url, description, releasedate, runtime })
+            });
+            if (!res.ok) throw new Error('Update failed: ' + res.status);
+
+            editCard.style.display = 'none';
+            selectedId = null;
+            await fetchMovies();
+            setStatus('Movie updated', false);
+        } catch (err) {
+            setStatus('Update error — ' + err);
+        }
+    }
+    async function deleteMovie(id) {
+        clearStatus();
+        try {
+            const res = await fetch(`${getApiBase()}/api/v1/movies/${id}`, { method: 'DELETE' });
+            if (!res.ok) throw new Error('Delete failed: ' + res.status);
+            await fetchMovies();
+            setStatus('Movie deleted', false);
+        } catch (err) {
+            setStatus('Delete error — ' + err);
+        }
+    }
+    document.getElementById('addBtn').addEventListener('click', createMovie);
+    document.getElementById('saveBtn').addEventListener('click', updateMovie);
+    document.getElementById('cancelEdit').addEventListener('click', () => { editCard.style.display = 'none'; selectedId = null; });
+    document.getElementById('refreshBtn').addEventListener('click', fetchMovies);
+
+    window.addEventListener('DOMContentLoaded', fetchMovies);
+</script>
+</body>
+</html>

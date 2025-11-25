@@ -14,6 +14,18 @@ app.use(cors({
     origin: "*"
 }));
 
+//For example use only for serving API ui usage.
+    import path from "path";
+    import { fileURLToPath } from "url";
+
+    const __filename = fileURLToPath(import.meta.url);
+    const __dirname = path.dirname(__filename);
+
+    app.get("/ui", (req, res) => {
+        res.sendFile(path.join(__dirname, "movie_api_ui.html"));
+    });
+
+
 //setup Routes | localhost:3868/api/v1/movies
 app.use('/api/v1/movies', movieRoutes);
 
